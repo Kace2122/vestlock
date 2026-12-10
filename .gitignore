@@ -28,3 +28,7 @@ Thumbs.db
 devnet/.yaci-devnet.log
 devnet/logs/
 devnet/yaci-cli.history
+
+# Devnet run artifacts (yaci-cli writes these next to the repo root)
+logs/
+yaci-cli.history

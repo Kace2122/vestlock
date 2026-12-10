@@ -96,6 +96,27 @@ async function confirmed(
   throw new Error(`tx ${txHash} was not confirmed on the devnet in time`);
 }
 
+/**
+ * Submit a built transaction, retrying once after a short wait if the ledger
+ * rejects it as outside its validity interval. MeshJS sets a script spend's
+ * invalid-before to the chain tip slot + 1, and the devnet produces one block
+ * per second — so a submit that lands inside the same slot is one slot too
+ * early (`OutsideValidityInterval`). Waiting for the next slot makes the
+ * identical transaction valid; the retry re-submits the same signed bytes
+ * (the first attempt never entered the mempool, so there is no double-spend
+ * risk). This is a devnet timing race, not a contract failure.
+ */
+async function submitTx(built: { submit: () => Promise<unknown> }): Promise<void> {
+  try {
+    await built.submit();
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e) + String((e as { cause?: unknown })?.cause ?? "");
+    if (!/OutsideValidityInterval|outside the validity interval/i.test(msg)) throw e;
+    await wait(2500);
+    await built.submit();
+  }
+}
+
 async function brewedWallet(provider: YaciProvider): Promise<MeshWallet> {
   const brewed = MeshWallet.brew();
   const words = Array.isArray(brewed) ? brewed : String(brewed).split(" ");
@@ -173,7 +194,7 @@ function datumFor(
     // Lock.
     const lock = await lockerContract.lock(datum);
     await lock.sign();
-    await lock.submit();
+    await submitTx(lock);
     await confirmed(provider, lock.txHash);
 
     const vestingUtxo = await lockerContract.findVestingUtxo(lock.txHash);
@@ -183,7 +204,7 @@ function datumFor(
     // Partial claim mid-schedule: a continuation must remain at the script.
     const claim = await beneficiaryContract.claim(vestingUtxo!, datum);
     await claim.sign();
-    await claim.submit();
+    await submitTx(claim);
     await confirmed(provider, claim.txHash);
 
     const continuation = await beneficiaryContract.findVestingUtxo(claim.txHash);
@@ -202,7 +223,7 @@ function datumFor(
     expect(current, "continuation must still be spendable").toBeDefined();
     const full = await beneficiaryContract.claim(current!, datum);
     await full.sign();
-    await full.submit();
+    await submitTx(full);
     await confirmed(provider, full.txHash);
 
     const outs = await provider.fetchUTxOs(full.txHash);
@@ -241,7 +262,7 @@ function datumFor(
 
     const lock = await lockerContract.lock(datum);
     await lock.sign();
-    await lock.submit();
+    await submitTx(lock);
     await confirmed(provider, lock.txHash);
 
     const vestingUtxo = await lockerContract.findVestingUtxo(lock.txHash);
@@ -250,7 +271,7 @@ function datumFor(
     await wait(14_000); // past recovery_time
     const cancel = await lockerContract.cancel(vestingUtxo!, datum);
     await cancel.sign();
-    await cancel.submit();
+    await submitTx(cancel);
     await confirmed(provider, cancel.txHash);
 
     const outs = await provider.fetchUTxOs(cancel.txHash);
