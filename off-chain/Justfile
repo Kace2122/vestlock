@@ -1,4 +1,4 @@
-# Off-chain component (MeshJS) — GiftCard
+# Off-chain component (MeshJS) — VestLock
 # Part of vestlock
 #
 # @meshsdk/core is pinned exactly in package.json. Since 1.9.2, MeshWallet
@@ -27,16 +27,33 @@ test: _install
 dev: _install
     npm run start
 
-# Create a gift card: mint a token and lock <lovelace> at the script address.
-# Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
-# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
-# .env.example.
-create token lovelace: _install
-    npx tsx src/cli.ts create {{token}} {{lovelace}}
+# Lock <lovelace> for <beneficiary> (56-hex pkh or bech32 address) under a
+# cliff schedule. Defaults: 180-day cliff, 720-day linear release, 90-day
+# recovery window; override with --cliff-days / --vesting-days /
+# --recovery-days (passed through as extra args). Submits to the local devnet
+# if one is running (INDEXER_URL in ../.env), else to Demeter (needs
+# DEMETER_API_KEY). Needs MNEMONIC either way — see .env.example.
+lock beneficiary lovelace *args: _install
+    npx tsx src/cli.ts lock {{beneficiary}} {{lovelace}} {{args}}
 
-# Redeem the gift card produced by the create transaction <txhash>.
-redeem txhash: _install
-    npx tsx src/cli.ts redeem {{txhash}}
+# Claim whatever has vested from the instance locked by <txhash>.
+# The wallet (MNEMONIC) must be the beneficiary.
+claim txhash: _install
+    npx tsx src/cli.ts claim {{txhash}}
+
+# Recover the remainder of the instance locked by <txhash>, after
+# recovery_time. The wallet (MNEMONIC) must be the locker.
+cancel txhash: _install
+    npx tsx src/cli.ts cancel {{txhash}}
+
+# Show the schedule + vested/remaining amounts of the instance locked by
+# <txhash>. Read-only.
+status txhash: _install
+    npx tsx src/cli.ts status {{txhash}}
+
+# Print the vesting script address (testnet + mainnet).
+address: _install
+    npx tsx src/cli.ts address
 
 clean:
     @rm -rf node_modules dist
