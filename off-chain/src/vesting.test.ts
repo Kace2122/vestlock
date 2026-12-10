@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   bundledScriptMatchesLibrary,
+  decodeVestingDatum,
   decodeVestingDatumData,
   getBundledValidatorCode,
   hasBundledBlueprint,
@@ -12,9 +13,10 @@ import {
   vestedQuantity,
   vestingDatumToData,
   vestingScript,
+  type UTxO,
   type VestingDatum,
 } from "./vesting.js";
-import { applyCborEncoding } from "@meshsdk/core";
+import { applyCborEncoding, serializeData } from "@meshsdk/core";
 
 // The blueprint is bundled before tests run (the npm "pretest" hook calls
 // scripts/bundle-blueprint.mjs), so the blueprint tests run only once the
@@ -146,6 +148,22 @@ describe("VestLock schedules", () => {
     // Encode with the library encoder, decode with our decoder — the same
     // pair `status` uses on a real chain UTxO (via deserializeDatum).
     expect(decodeVestingDatumData(vestingDatumToData(d))).toEqual(d);
+  });
+
+  it("datum survives a real CBOR round-trip through decodeVestingDatum", () => {
+    const d = datumAt(1_700_000_000_000);
+    // Serialize the datum to CBOR hex exactly as it would sit in a UTxO's
+    // inline datum on chain, then decode it back through the production path.
+    const cborHex = serializeData(vestingDatumToData(d));
+    const utxo = {
+      input: { txHash: "00".repeat(32), outputIndex: 0 },
+      output: {
+        address: "addr_test1qpzry9x8gf2k8",
+        amount: [{ unit: "lovelace", quantity: "2000000" }],
+        plutusData: cborHex,
+      },
+    } as unknown as UTxO;
+    expect(decodeVestingDatum(utxo)).toEqual(d);
   });
 });
 

@@ -2,7 +2,7 @@ import {
   applyCborEncoding,
   BuiltTx,
   BuiltinByteString,
-  Constr,
+  ConStr,
   deserializeDatum,
   IFetcher,
   ISubmitter,
@@ -204,23 +204,54 @@ export function phaseAt(datum: VestingDatum, now: number): VestingPhase {
 // Datum decoding
 // ---------------------------------------------------------------------------
 
+/**
+ * MeshJS Data comes in two shapes: the builder form (`mConStr0(...)`:
+ * `{ alternative, fields }`, raw arrays, raw ints) and the deserialized JSON
+ * form (`deserializeDatum`: `{ constructor: "0n", fields }`, `{ list }`,
+ * `{ int: "100n" }`, `{ bytes }`). The decoder below accepts both, so it
+ * works on a datum built in-memory and on one read back from the chain.
+ */
+function constrAlt(c: { alternative?: unknown; constructor?: unknown }): number {
+  if (typeof c.alternative === "number") return c.alternative;
+  return Number.parseInt(String(c.constructor), 10);
+}
+
+function asList(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : (v as List).list;
+}
+
+function asInt(v: unknown): bigint {
+  if (typeof v === "object" && v !== null && "int" in v) {
+    return BigInt(String((v as Integer).int).replace(/n$/, ""));
+  }
+  return BigInt(v as string | number | bigint);
+}
+
+function asBytes(v: unknown): string {
+  if (typeof v === "object" && v !== null && "bytes" in v) {
+    return (v as BuiltinByteString).bytes;
+  }
+  return String(v);
+}
+
 function decodeCredential(data: unknown): Credential {
-  const c = data as Constr;
-  if (typeof c !== "object" || c === null || !("constructor" in c)) {
+  const c = data as ConStr & { constructor?: unknown };
+  if (typeof c !== "object" || c === null || !("fields" in c)) {
     throw new Error("Invalid datum: credential is not a Constr");
   }
-  const hash = (c.fields[0] as BuiltinByteString).bytes;
-  if (c.constructor === 0) return { kind: "key", hash };
-  if (c.constructor === 1) return { kind: "script", hash };
-  throw new Error(`Invalid datum: unknown credential constructor ${c.constructor}`);
+  const hash = asBytes(c.fields[0]);
+  const alt = constrAlt(c);
+  if (alt === 0) return { kind: "key", hash };
+  if (alt === 1) return { kind: "script", hash };
+  throw new Error(`Invalid datum: unknown credential constructor ${alt}`);
 }
 
 function decodeVestedAsset(data: unknown): VestedAsset {
-  const c = data as Constr;
+  const c = data as ConStr & { constructor?: unknown };
   return {
-    policyId: (c.fields[0] as BuiltinByteString).bytes,
-    assetName: (c.fields[1] as BuiltinByteString).bytes,
-    total: BigInt((c.fields[2] as Integer).int),
+    policyId: asBytes(c.fields[0]),
+    assetName: asBytes(c.fields[1]),
+    total: asInt(c.fields[2]),
   };
 }
 
@@ -230,12 +261,12 @@ function decodeVestedAsset(data: unknown): VestedAsset {
  * [VestedAsset], startTime, endTime, recoveryTime].
  */
 export function decodeVestingDatumData(data: unknown): VestingDatum {
-  const datum = data as Constr;
+  const datum = data as ConStr & { constructor?: unknown };
   if (
     typeof datum !== "object" ||
     datum === null ||
-    !("constructor" in datum) ||
-    datum.constructor !== 0 ||
+    !("fields" in datum) ||
+    constrAlt(datum) !== 0 ||
     datum.fields.length !== 6
   ) {
     throw new Error("UTxO datum is not a VestingDatum");
@@ -245,10 +276,10 @@ export function decodeVestingDatumData(data: unknown): VestingDatum {
   return {
     beneficiary: decodeCredential(beneficiary),
     locker: decodeCredential(locker),
-    vesting: (vesting as List).list.map(decodeVestedAsset),
-    startTime: Number((startTime as Integer).int),
-    endTime: Number((endTime as Integer).int),
-    recoveryTime: Number((recoveryTime as Integer).int),
+    vesting: asList(vesting).map(decodeVestedAsset),
+    startTime: Number(asInt(startTime)),
+    endTime: Number(asInt(endTime)),
+    recoveryTime: Number(asInt(recoveryTime)),
   };
 }
 
@@ -259,7 +290,7 @@ export function decodeVestingDatum(utxo: UTxO): VestingDatum {
   if (!utxo.output.plutusData) {
     throw new Error("UTxO carries no inline datum");
   }
-  return decodeVestingDatumData(deserializeDatum<Constr>(utxo.output.plutusData));
+  return decodeVestingDatumData(deserializeDatum<ConStr>(utxo.output.plutusData));
 }
 
 // ---------------------------------------------------------------------------
